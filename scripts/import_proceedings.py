@@ -1520,7 +1520,17 @@ def step_ly_negotiations(conn, dry_run=False):
                  negotiated_at_text = EXCLUDED.negotiated_at_text, location = EXCLUDED.location, topic = EXCLUDED.topic,
                  decisions = EXCLUDED.decisions, content_in_image = EXCLUDED.content_in_image, chairs = EXCLUDED.chairs,
                  representatives = EXCLUDED.representatives, proxies = EXCLUDED.proxies, meeting_id = EXCLUDED.meeting_id,
-                 document_id = EXCLUDED.document_id, source_data = EXCLUDED.source_data, updated_at = now()"""
+                 document_id = EXCLUDED.document_id, source_data = EXCLUDED.source_data, updated_at = now()
+                 WHERE (proceedings.negotiations.negotiated_on, proceedings.negotiations.negotiated_at_text,
+                        proceedings.negotiations.location, proceedings.negotiations.topic, proceedings.negotiations.decisions,
+                        proceedings.negotiations.content_in_image, proceedings.negotiations.chairs,
+                        proceedings.negotiations.representatives, proceedings.negotiations.proxies,
+                        proceedings.negotiations.meeting_id, proceedings.negotiations.document_id,
+                        proceedings.negotiations.source_data)
+                   IS DISTINCT FROM (EXCLUDED.negotiated_on, EXCLUDED.negotiated_at_text, EXCLUDED.location, EXCLUDED.topic,
+                        EXCLUDED.decisions, EXCLUDED.content_in_image, EXCLUDED.chairs, EXCLUDED.representatives,
+                        EXCLUDED.proxies, EXCLUDED.meeting_id, EXCLUDED.document_id, EXCLUDED.source_data)"""
+        # Unchanged rows keep their updated_at, so embed_negotiations.py only re-embeds what changed.
         with conn.cursor() as cur:
             for key, v in merged.items():
                 extra = {"documents": v["documents"], "gazette_date": v["gazette_date"].isoformat() if v["gazette_date"] else None}
@@ -1589,6 +1599,7 @@ def step_ly_daily(conn):
     step_ly_gazette_files(conn)
     step_fetch_text(conn, "ly", 200, 1.0, ["議事錄", "會議紀錄", "速記錄", "公報", "議程", "其他"])
     step_ly_backfill(conn)
+    step_ly_negotiations(conn)  # new gazettes may carry new caucus conclusions; run.sh then embeds the changed ones
 
 
 STEPS = {"ly-daily": step_ly_daily, "ly-interpellations": step_ly_interpellations, "ly-meets": step_ly_meets, "ly-votes": step_ly_votes, "ly-bills": step_ly_bills, "ly-gazette": step_ly_gazette,
