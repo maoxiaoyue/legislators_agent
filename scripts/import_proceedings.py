@@ -182,7 +182,7 @@ def ly_segments(resource, key, limit, step, terms):
     log(resource, "term totals sum", grand)
 
 
-def step_ly_meets(conn):
+def step_ly_meets(conn, terms=None, step="ly-meets"):
     sql = """INSERT INTO proceedings.meetings (council_code, source_key, term, session_no, session_type, meeting_no,
              meeting_kind, committee, title, meeting_dates, source_url, source_data)
              VALUES ('ly', %s, %s, %s, %s, %s, %s, %s, %s, %s::date[], %s, %s)
@@ -190,7 +190,8 @@ def step_ly_meets(conn):
              session_type = EXCLUDED.session_type, meeting_no = EXCLUDED.meeting_no, meeting_kind = EXCLUDED.meeting_kind,
              committee = EXCLUDED.committee, title = EXCLUDED.title, meeting_dates = EXCLUDED.meeting_dates,
              source_url = EXCLUDED.source_url, source_data = EXCLUDED.source_data, updated_at = now()"""
-    for page, rows, total_page, total in ly_pages("ly-meets", "meets", "meets", 100):
+    pages = ly_segments("meets", "meets", 100, step, terms) if terms else ly_pages(step, "meets", "meets", 100)
+    for page, rows, total_page, total in pages:
         with conn.cursor() as cur:
             for m in rows:
                 info = (m.get("會議資料") or [{}])[0]
@@ -240,7 +241,7 @@ def parse_vote_time(text, dates):
         return None
 
 
-def step_ly_votes(conn):
+def step_ly_votes(conn, terms=(11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1), step="ly-votes"):
     meetings = meeting_ids(conn, "ly")
     with conn.cursor() as cur:
         cur.execute("SELECT source_key, meeting_dates FROM proceedings.meetings WHERE council_code = 'ly'")
@@ -255,7 +256,7 @@ def step_ly_votes(conn):
              present_count = EXCLUDED.present_count, yes_count = EXCLUDED.yes_count, no_count = EXCLUDED.no_count,
              abstain_count = EXCLUDED.abstain_count, source_data = EXCLUDED.source_data, updated_at = now()
              RETURNING vote_id"""
-    for page, rows, total_page, total in ly_segments("votes", "votes", 500, "ly-votes", [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]):
+    for page, rows, total_page, total in ly_segments("votes", "votes", 500, step, terms):
         with conn.cursor() as cur:
             for v in rows:
                 result = v.get("表決結果") or {}
@@ -301,7 +302,7 @@ def step_ly_votes(conn):
     log("ly-votes unmatched names:", sorted(unmatched, key=str)[:80])
 
 
-def step_ly_bills(conn):
+def step_ly_bills(conn, terms=(11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1), step="ly-bills"):
     meetings = meeting_ids(conn, "ly")
     sql = """INSERT INTO proceedings.bills (council_code, source_key, meeting_id, term, session_no, bill_no, bill_type, subject,
              sponsors, cosigners, status, source_url, source_data)
@@ -310,7 +311,7 @@ def step_ly_bills(conn):
              session_no = EXCLUDED.session_no, bill_no = EXCLUDED.bill_no, bill_type = EXCLUDED.bill_type, subject = EXCLUDED.subject,
              sponsors = EXCLUDED.sponsors, cosigners = EXCLUDED.cosigners, status = EXCLUDED.status,
              source_url = EXCLUDED.source_url, source_data = EXCLUDED.source_data, updated_at = now()"""
-    for page, rows, total_page, total in ly_segments("bills", "bills", 1000, "ly-bills", [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]):
+    for page, rows, total_page, total in ly_segments("bills", "bills", 1000, step, terms):
         with conn.cursor() as cur:
             for b in rows:
                 sponsors = as_names(b.get("提案人")) or split_names(b.get("提案單位/提案委員"))
@@ -401,7 +402,7 @@ def step_ly_bills_status(conn):
             log("ly-bills-status term", term, "after", cur.fetchone()[0], "source", total)
 
 
-def step_ly_gazette(conn):
+def step_ly_gazette(conn, terms=(11, 10, 9, 8), step="ly-gazette"):
     """Catalog gazette agendas as documents; agendas that are a meeting's minutes are typed 議事錄 and linked to it."""
     with conn.cursor() as cur:
         cur.execute("""SELECT source_data #>> '{議事錄,agenda_lcidc_id}', meeting_id FROM proceedings.meetings
@@ -418,7 +419,7 @@ def step_ly_gazette(conn):
              ON CONFLICT (council_code, source_key) DO UPDATE SET meeting_id = EXCLUDED.meeting_id, doc_type = EXCLUDED.doc_type,
              title = EXCLUDED.title, document_date = EXCLUDED.document_date, source_url = EXCLUDED.source_url,
              source_data = EXCLUDED.source_data, updated_at = now()"""
-    for page, rows, total_page, total in ly_segments("gazette_agendas", "gazetteagendas", 1000, "ly-gazette", [11, 10, 9, 8]):
+    for page, rows, total_page, total in ly_segments("gazette_agendas", "gazetteagendas", 1000, step, terms):
         with conn.cursor() as cur:
             for g in rows:
                 key = g["公報議程編號"]
@@ -1535,7 +1536,62 @@ def step_ly_negotiations(conn, dry_run=False):
     return merged
 
 
-STEPS = {"ly-meets": step_ly_meets, "ly-votes": step_ly_votes, "ly-bills": step_ly_bills, "ly-gazette": step_ly_gazette,
+LY_TERMS = (11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1)
+
+
+def step_ly_interpellations(conn, terms=LY_TERMS, step="ly-interpellations"):
+    """Written interpellations to the Executive Yuan; 事由 and 說明 go to columns, the rest stays in source_data."""
+    meetings = meeting_ids(conn, "ly")
+    sql = """INSERT INTO proceedings.interpellations (council_code, source_key, meeting_id, term, session_no, meeting_no, members,
+             subject, content, published_on, page_from, page_to, source_url, pdf_url, source_data)
+             VALUES ('ly', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+             ON CONFLICT (council_code, source_key) DO UPDATE SET meeting_id = EXCLUDED.meeting_id, term = EXCLUDED.term,
+             session_no = EXCLUDED.session_no, meeting_no = EXCLUDED.meeting_no, members = EXCLUDED.members,
+             subject = EXCLUDED.subject, content = EXCLUDED.content, published_on = EXCLUDED.published_on,
+             page_from = EXCLUDED.page_from, page_to = EXCLUDED.page_to, source_url = EXCLUDED.source_url,
+             pdf_url = EXCLUDED.pdf_url, source_data = EXCLUDED.source_data, updated_at = now()
+             WHERE (proceedings.interpellations.subject, proceedings.interpellations.content,
+                    proceedings.interpellations.source_data) IS DISTINCT FROM (EXCLUDED.subject, EXCLUDED.content, EXCLUDED.source_data)"""
+    for page, rows, total_page, total in ly_segments("interpellations", "interpellations", 1000, step, terms):
+        with conn.cursor() as cur:
+            for q in rows:
+                date = q.get("刊登日期")
+                date = date if date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(date)) else None
+                extra = {k: v for k, v in q.items() if k not in ("事由", "說明")}
+                cur.execute(sql, (q["質詢編號"], meetings.get(q.get("會議代碼")), to_int(q.get("屆")), to_int(q.get("會期")),
+                                  to_int(q.get("會次")), clean(as_names(q.get("質詢委員"))),
+                                  clean(q.get("事由") or q["質詢編號"]).strip(), clean(q.get("說明") or "").strip(), date,
+                                  to_int(q.get("質詢起始頁")), to_int(q.get("質詢結束頁")), q.get("來源頁面"), q.get("來源PDF"),
+                                  Jsonb(clean(extra))))
+        conn.commit()
+        log("ly-interpellations page", page, "/", total_page, "total", total)
+
+
+def step_ly_daily(conn):
+    """Scheduled update: re-read the current term in full, so new and changed rows land, then fetch new texts.
+
+    The one-off steps checkpoint by page and would stop at the end of what they read before; this step clears
+    its own checkpoints first. The next term is included so a new term is picked up as soon as the API has it.
+    """
+    for path in STATE_DIR.glob("daily-*.json"):
+        path.unlink()
+    with conn.cursor() as cur:
+        cur.execute("SELECT coalesce(max(term), 11) FROM proceedings.meetings WHERE council_code = 'ly'")
+        term = cur.fetchone()[0]
+    conn.commit()
+    terms = [term, term + 1]
+    log("ly-daily terms", terms)
+    step_ly_meets(conn, terms, "daily-ly-meets")
+    step_ly_gazette(conn, terms, "daily-ly-gazette")
+    step_ly_votes(conn, terms, "daily-ly-votes")
+    step_ly_bills(conn, terms, "daily-ly-bills")
+    step_ly_interpellations(conn, terms, "daily-ly-interpellations")
+    step_ly_gazette_files(conn)
+    step_fetch_text(conn, "ly", 200, 1.0, ["議事錄", "會議紀錄", "速記錄", "公報", "議程", "其他"])
+    step_ly_backfill(conn)
+
+
+STEPS = {"ly-daily": step_ly_daily, "ly-interpellations": step_ly_interpellations, "ly-meets": step_ly_meets, "ly-votes": step_ly_votes, "ly-bills": step_ly_bills, "ly-gazette": step_ly_gazette,
          "taichung-bills": step_taichung_bills, "taichung-minutes": step_taichung_minutes,
          "taipei-docs": step_taipei_docs, "taipei-bills": step_taipei_bills, "taipei-votes": step_taipei_votes, "ly-negotiations": step_ly_negotiations,
          "new-taipei-books": step_new_taipei_books, "new-taipei-bills": step_new_taipei_bills,

@@ -57,6 +57,7 @@ var StampTables = []StampTable{
 	{"proceedings", "vote_ballots", `UPDATE proceedings.vote_ballots b SET created_at = v.fetched_at, updated_at = v.fetched_at
 		FROM proceedings.votes v WHERE v.vote_id = b.vote_id`, true},
 	{"proceedings", "negotiations", `UPDATE proceedings.negotiations SET created_at = fetched_at`, false},
+	{"proceedings", "interpellations", `UPDATE proceedings.interpellations SET created_at = fetched_at`, false},
 	{"news", "gdelt_events", `UPDATE news.gdelt_events SET created_at = fetched_at, updated_at = fetched_at`, true},
 	{"news", "articles", `UPDATE news.articles SET created_at = fetched_at`, false},
 	// 連結沒有自己的抓取時間，以文章的抓取時間近似。

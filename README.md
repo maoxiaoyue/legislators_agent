@@ -66,6 +66,15 @@ grpcurl -plaintext -d '{"query":"法律案要幾個人連署","top_k":3}' localh
 go build ./... && go vet ./... && go test ./...
 ```
 
+## 議會資料每日更新（立法院）
+
+`scripts/import_proceedings.py` 把四個議會的會議、文件、議案、表決匯入 `legislators` 資料庫的 `proceedings` schema（.201）。立法院另外每天自動更新：
+
+- `ly-daily`：重抓本屆（及下一屆）的會議、公報議程、表決、議案、書面質詢，再連結公報檔案、下載新公報全文（轉文字後丟棄原檔）、補表決與委員的對應。
+- `ly-interpellations`：書面質詢（`proceedings.interpellations`），第一次要對全部屆次跑一次。
+- 排程在 .104（帳號 llm）：`~/legagent_sync/run.sh`，cron 每天 03:30，以 podman 映像 `legagent-ly-daily`（`deploy/ly_daily/Containerfile`，內含 antiword）執行；紀錄在 `~/legagent_sync/logs/`，保留 30 天。`config/config.yaml` 只放 `database.dsn`，權限 600。
+- 更新程式：把 `scripts/import_proceedings.py` 複製到 `~/legagent_sync/scripts/`；改 Containerfile 時重建映像 `podman build -t legagent-ly-daily -f Containerfile .`。
+
 ## 架構
 
 HypGo gRPC 專案（MVC）：`app/models` DTO、`app/services` 業務邏輯 + Error Catalog（E3xxx = rules）、`app/rpc` 薄介面層 + Schema-first 註冊、`internal/` 基礎設施（moj / embed / vectorstore）、根目錄 `ingest.go` 為資料建置子命令（`go run . ingest`）。
